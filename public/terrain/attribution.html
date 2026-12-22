@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>地形資料來源</title>
+  <style>
+    body { color: #e0e7ea; background: #10171b; font: 16px/1.8 system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1.5rem }
+    h1, h2 { color: white; line-height: 1.3; margin-top: 1.7em }
+    a { color: #93d4ff }
+    li { margin: .5rem 0 }
+  </style>
+  <main>
+    <h1>地形資料來源</h1>
+    <p>基礎高程來自 Mapzen 的 <a href="https://registry.opendata.aws/terrain-tiles/">Terrain Tiles</a>。臺北、河口湖及策馬特周邊圖磚於 2026 年 12 月 14 日下載，其餘地區依所選位置向 AWS 取得圖磚。</p>
+    <p>網頁會解碼 <a href="https://github.com/tilezen/joerd/blob/master/docs/formats.md#terrarium">Terrarium PNG</a>，以雙線性內插和多層解析度混合估算地表高度。地表可能包含樹冠與建物，觀景位置或山稜線會受資料年代和解析度影響。資料僅供構圖預覽，請勿用於導航。</p>
+    <h2>Mapterhorn 近景高程</h2>
+    <p>連網時，網頁可讀取 <a href="https://mapterhorn.com/data-access/">Mapterhorn Terrain</a> 的 Terrarium WebP 圖磚，補充機位附近的地形細節。依當地涵蓋範圍採用第 12 至 14 級圖磚，在邊緣混合不同解析度的高程。未取得補充資料時沿用基礎高程。</p>
+    <p>Mapterhorn 彙整各地開放資料，<a href="https://mapterhorn.com/faq/">沿用原始資料的授權條件</a>。請查閱 <a href="https://mapterhorn.com/attribution/">Mapterhorn 各地資料提供者、署名及授權清單</a>。圖磚像素間距與原始測量精度可能不同。</p>
+    <h2>Mapzen 臺北與全球高程</h2>
+    <ul>
+      <li>全球 SRTM、GMTED2010 和美國 3DEP（原 NED）由美國地質調查局 U.S. Geological Survey 提供。</li>
+      <li>全球 ETOPO1 由美國商務部海洋暨大氣總署提供。DOC/NOAA/NESDIS/NCEI &gt; National Centers for Environmental Information, NESDIS, NOAA, U.S. Department of Commerce。</li>
+    </ul>
+    <p>以上美國政府製作的資料在美國境內不受著作權保護。資料提供者未背書本網站的處理結果。</p>
+    <h2>Mapzen 其他地區資料</h2>
+    <ul>
+      <li>北極 ArcticDEM 採用 DigitalGlobe, Inc. 影像，獲美國國家科學基金會計畫 1043681、1559691 及 1542736 補助。</li>
+      <li>澳洲 © Commonwealth of Australia (Geoscience Australia) 2017，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。</li>
+      <li>奧地利 © offene Daten Österreichs，Digitales Geländemodell (DGM) Österreich，<a href="https://creativecommons.org/licenses/by/3.0/at/">CC BY 3.0 AT</a>。</li>
+      <li>加拿大含依 <a href="https://open.canada.ca/en/open-government-licence-canada">Open Government Licence – Canada</a> 授權的資料。</li>
+      <li>歐洲 EU-DEM 圖層使用由歐盟資助的 Copernicus 資料及資訊製作。</li>
+      <li>墨西哥取自 INEGI 於 2016 年發行的 Continental relief。</li>
+      <li>紐西蘭 © 2011 Crown copyright，Land Information New Zealand 與紐西蘭政府保留所有權利。<a href="https://creativecommons.org/licenses/by/3.0/nz/">CC BY 3.0 NZ</a>。</li>
+      <li>挪威 © Kartverket，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。</li>
+      <li>英國 © 2015 Environment Agency 保留著作權與資料庫權利。<a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3.0</a>。</li>
+    </ul>
+    <p><a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">查閱 Mapzen 的完整署名及授權說明</a></p>
+  </main>
+</html>

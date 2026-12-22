@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14171b">
+  <meta name="description" content="自由調整全片幅焦距、機位與當地時間，以天體和地形規劃攝影構圖。">
+  <link rel="icon" href="./lens.svg">
+  <title>LumaScope · 取景模擬器</title>
+</head>
+<body>
+<header>
+  <div class="brand"><img src="./lens.svg" alt="">LumaScope</div><span class="brand-sub">取景模擬器</span>
+  <nav>
+    <button id="info" class="icon" title="操作與資料說明" aria-label="操作與資料說明"><i data-lucide="circle-help"></i></button>
+    <span class="divider"></span>
+    <button id="saved" title="我的機位" aria-label="我的機位"><i data-lucide="bookmark"></i><span>我的機位</span></button>
+    <button id="save" class="primary"><i data-lucide="bookmark-plus"></i>儲存機位</button>
+  </nav>
+</header>
+<main>
+  <div class="viewer">
+    <section id="viewport" tabindex="0" aria-label="取景器，可拖曳調整方向，滾輪調整焦距">
+      <canvas id="scene"></canvas>
+      <div id="tiles" hidden></div>
+      <canvas id="hud"></canvas>
+      <div class="shade"></div>
+      <div class="controls left">
+        <button class="glass" id="center" title="對準天體或地標" aria-label="對準天體或地標"><i data-lucide="scan"></i><span>對準</span><i data-lucide="chevron-down"></i></button>
+        <button class="glass" id="reality" title="地景來源與大氣設定" aria-label="地景來源與大氣設定"><i data-lucide="boxes"></i><span id="modeLabel">全球 3D</span><i class="signal"></i></button>
+      </div>
+      <div class="controls right">
+        <button class="glass square" id="grid" aria-label="構圖格線" title="構圖格線 (G)"><i data-lucide="grid-3x3"></i></button>
+        <button class="glass square" id="export" aria-label="下載取景圖" title="下載 3:2 取景圖"><i data-lucide="download"></i></button>
+        <button class="glass square" id="expand" aria-label="放大取景畫面" title="放大取景畫面 (F)"><i data-lucide="maximize"></i></button>
+      </div>
+      <div class="controls bottom">
+        <span><i data-lucide="scan-line"></i><strong id="focal-hud"></strong></span>
+        <b></b>
+        <span id="fov"></span>
+        <b></b>
+        <span>3:2</span>
+      </div>
+      <div class="controls end">
+        <span class="drag-tip"><i data-lucide="move"></i>拖曳轉向</span>
+        <span class="drag-tip"><i data-lucide="mouse"></i>滾輪變焦</span>
+        <button id="reset" title="重設構圖" aria-label="重設構圖"><i data-lucide="rotate-ccw"></i></button>
+      </div>
+      <span id="loading">正在載入地景…</span>
+      <div id="sceneCredits" hidden></div>
+      <div id="meshCredits" hidden><strong id="meshBrand"></strong><div id="tileCredit"></div></div>
+      <div id="targets" hidden></div>
+    </section>
+    <section id="timebar" aria-label="日期與時間">
+      <div class="time-row">
+        <div class="transport">
+          <button id="play" title="播放時間" aria-label="播放時間"><i data-lucide="play"></i></button>
+          <select id="speed" aria-label="播放倍速" title="播放倍速">
+            <option value="1">1×</option><option value="60" selected>60×</option><option value="360">360×</option>
+          </select>
+          <label class="clock" title="輸入時分秒，例如 18:10:25 或 181025">
+            <strong id="timeText" aria-hidden="true">--:--:--</strong>
+            <input type="text" id="time" aria-label="當地時間，時分秒" placeholder="HH:mm:ss" inputmode="numeric" maxlength="8" autocomplete="off" enterkeyhint="done">
+          </label>
+          <div class="time-steps">
+            <button id="minusSecond" title="往前一秒" aria-label="減少一秒">−1s</button>
+            <button id="plusSecond" title="往後一秒" aria-label="增加一秒">+1s</button>
+          </div>
+          <button id="now">現在</button>
+        </div>
+        <span class="divider"></span>
+        <div class="date-group">
+          <button id="prev" aria-label="前一天" title="前一天"><i data-lucide="chevron-left"></i></button>
+          <label title="選擇日期"><i data-lucide="calendar-days"></i><span id="dateText"></span><input type="date" id="date" aria-label="拍攝日期" min="1800-01-01" max="2200-12-31"></label>
+          <button id="next" aria-label="後一天" title="後一天"><i data-lucide="chevron-right"></i></button>
+        </div>
+        <span id="zone"></span>
+        <div class="sun-events">
+          <button id="rise" title="跳到平地日出"><i data-lucide="sunrise"></i><span>日出</span><strong></strong></button>
+          <button id="set" title="跳到平地日落"><i data-lucide="sunset"></i><span>日落</span><strong></strong></button>
+        </div>
+      </div>
+      <div class="strip">
+        <canvas id="timeline"></canvas>
+        <input type="range" id="scrub" min="0" max="86399" step="1" aria-label="時間軸">
+      </div>
+    </section>
+  </div>
+  <aside>
+    <section class="location">
+      <h2><i data-lucide="map-pin"></i>拍攝地點<button class="link" id="location">變更地點<i data-lucide="chevron-right"></i></button></h2>
+      <button id="overview" title="在地圖上選擇機位" aria-label="在地圖上選擇機位"><canvas id="map"></canvas><span><i data-lucide="expand"></i></span></button>
+      <div class="place"><strong id="placeName"></strong><span><i data-lucide="mountain"></i><span id="elevation"></span></span></div>
+      <div id="coords"></div>
+    </section>
+    <section class="camera">
+      <h2><i data-lucide="camera"></i>相機設定<small><i data-lucide="rectangle-horizontal"></i>全片幅</small></h2>
+      <label class="focal">焦距<div class="number"><input id="mm" type="number" min="10" max="1200" aria-label="焦距" value="45">mm</div></label>
+      <input type="range" min="0" max="1000" id="zoom" aria-label="調整焦距">
+      <div class="lenses"><button>16</button><button>24</button><button>35</button><button>50</button><button>85</button><button>200</button></div>
+      <div class="angles">
+        <label>方位角<div class="number"><i data-lucide="compass"></i><input aria-label="方位角" type="number" id="az" step=".1">°</div></label>
+        <label>俯仰角<div class="number"><i data-lucide="move-vertical"></i><input aria-label="俯仰角" type="number" id="pitch" step=".1" min="-90" max="90">°</div></label>
+      </div>
+    </section>
+    <section class="layers">
+      <h2><i data-lucide="layers"></i>模擬圖層<button class="link" id="detailsButton">地景設定<i data-lucide="chevron-right"></i></button></h2>
+      <label><i data-lucide="orbit"></i>天體<input type="checkbox" id="objects" role="switch"></label>
+      <label><i data-lucide="sun"></i>太陽軌跡<input type="checkbox" id="paths" role="switch"></label>
+      <label><i data-lucide="map-pinned"></i>地標標示<input type="checkbox" id="marks" role="switch"></label>
+      <label><i data-lucide="mountain-snow"></i>地形與河川<input type="checkbox" id="land" role="switch"></label>
+      <label><i data-lucide="building-2"></i>3D 建築<input type="checkbox" id="buildings" role="switch" checked></label>
+      <label><i data-lucide="layers"></i>地表影像<input type="checkbox" id="aerial" role="switch" checked></label>
+      <label title="依海拔或手動氣象條件修正天體視高度"><i data-lucide="waves"></i>大氣折射<input type="checkbox" id="refract" role="switch"></label>
+    </section>
+    <footer><a href="./terrain/attribution.html" target="_blank">地形 © Mapzen</a> · <a href="https://openfreemap.org/" target="_blank">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank">© OpenMapTiles</a><br><a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a></footer>
+  </aside>
+</main>
+<dialog id="realityDialog">
+  <form id="realityForm">
+    <h2><i data-lucide="boxes"></i>地景與大氣<button class="close" type="button" aria-label="關閉"><i data-lucide="x"></i></button></h2>
+    <label>地景來源
+      <select id="terrainMode">
+        <option value="open">全球 3D · 開放圖資</option>
+        <option value="plateau">日本 PLATEAU · 城市建築</option>
+        <option value="google">Google Maps · 實景 3D</option>
+        <option value="basic">基礎地景 · 不加載線上細節</option>
+      </select>
+    </label>
+    <p id="modeHelp"></p>
+    <div id="googleSettings" hidden>
+      <label>Google Map Tiles API 金鑰<input type="password" id="mapsKey" autocomplete="off" spellcheck="false" placeholder="只在這個分頁使用"></label>
+      <p>啟用或重新載入會向 Google 要求圖磚，可能產生<a href="https://developers.google.com/maps/documentation/tile/usage-and-billing" target="_blank">費用</a>。請使用已限制網域與 API 的金鑰。切換來源或重新整理即清除。此模式不提供 PNG 匯出與建築遮擋提示。</p>
+    </div>
+    <div id="sourceSummary" role="status"></div>
+    <h3>大氣條件</h3>
+    <div class="atmosRow">
+      <label>能見度 (km)<input id="visibility" type="number" min="1" max="300" step="any" required value="85"></label>
+      <label>折射計算<select id="airMode"><option value="standard">依海拔估算</option><option value="manual">手動輸入氣象資料</option></select></label>
+    </div>
+    <fieldset id="airFields" class="fields" hidden>
+      <label>測站氣壓 (hPa)<input id="pressure" type="number" min="200" max="1100" step="any" value="1013" required></label>
+      <label>氣溫 (°C)<input id="temperature" type="number" min="-45" max="60" step="any" value="15" required></label>
+      <label>相對濕度 (%)<input id="humidity" type="number" min="0" max="100" step="any" value="60" required></label>
+    </fieldset>
+    <p>能見度調整遠景霧霾。開啟大氣折射時，日月和星體會依所選條件修正。手動氣壓請填相機所在高度的實際氣壓。</p>
+    <div class="actions"><button type="button" class="link" id="reloadDetail">重新載入圖資</button><button class="primary" type="submit">套用設定</button></div>
+  </form>
+</dialog>
+<dialog id="changePlace">
+  <form id="placeForm">
+    <h2>變更拍攝地點<button type="button" class="close" aria-label="關閉"><i data-lucide="x"></i></button></h2>
+    <div class="place-tools">
+      <div class="map-search">
+        <i data-lucide="search"></i>
+        <input id="mapSearch" type="search" placeholder="搜尋全球地名、路名或貼上緯度, 經度" aria-label="搜尋地圖" maxlength="150" enterkeyhint="search" autocomplete="off" aria-controls="mapResults">
+        <div id="mapResults" aria-live="polite" hidden></div>
+      </div>
+      <button type="button" id="locate"><i data-lucide="locate-fixed"></i>目前位置</button>
+    </div>
+    <div class="bigmap">
+      <div id="picker" tabindex="0" role="region" aria-label="拍攝地點地圖，點選或拖曳機位，方向鍵微調一公尺"></div>
+      <div class="map-modes">
+        <button type="button" data-mode="street">街道</button>
+        <button type="button" data-mode="photo" title="臺灣正射影像">正射影像</button>
+        <button type="button" data-mode="local">離線</button>
+      </div>
+      <div class="map-buttons">
+        <button type="button" id="closer" aria-label="放大地圖" title="放大地圖">+</button>
+        <button type="button" id="further" aria-label="縮小地圖" title="縮小地圖">−</button>
+        <button type="button" id="recenter" aria-label="回到機位" title="回到機位"><i data-lucide="crosshair"></i></button>
+      </div>
+      <button id="showTrails" type="button" aria-pressed="true" hidden>步道與地標</button>
+      <button id="imageScaleHint" type="button" title="縮小至圖資原生倍率" hidden>影像已放大 · 復原</button>
+      <div id="mapStatus" hidden role="status"></div>
+    </div>
+    <div class="map-info">
+      <span id="mapTip" aria-live="polite"></span>
+      <span id="mapCredits"><span id="imageCredit"><a id="imageProvider" href="https://maps.nlsc.gov.tw/" target="_blank">內政部國土測繪中心</a><span id="satelliteCredit" hidden> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016) · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a></span></span><span id="vectorCredit" hidden><a href="https://openfreemap.org/" target="_blank">OpenFreeMap</a> · <a href="https://www.openmaptiles.org/" target="_blank">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap</a></span><a id="earthCredit" href="./terrain/attribution.html" target="_blank" hidden> · © Mapzen</a></span>
+    </div>
+    <div class="presets"></div>
+    <div class="fields">
+      <label>緯度<input required id="lat" type="number" min="-85.05" max="85.05" step="any"></label>
+      <label>經度<input required id="lon" type="number" min="-180" max="180" step="any"></label>
+      <label>相機海拔 (m)<input id="height" type="number" min="-450" max="10000" step="any" placeholder="自動"></label>
+      <div class="map-nudge"><span>微調機位 · 每次 1 m</span><div>
+        <button type="button" id="nudgeWest" title="向西 1 公尺" aria-label="向西 1 公尺"><i data-lucide="arrow-left"></i></button>
+        <button type="button" id="nudgeNorth" title="向北 1 公尺" aria-label="向北 1 公尺"><i data-lucide="arrow-up"></i></button>
+        <button type="button" id="nudgeSouth" title="向南 1 公尺" aria-label="向南 1 公尺"><i data-lucide="arrow-down"></i></button>
+        <button type="button" id="nudgeEast" title="向東 1 公尺" aria-label="向東 1 公尺"><i data-lucide="arrow-right"></i></button>
+      </div></div>
+    </div>
+    <div class="actions"><p>海拔留空時以地表高度加 1.6 公尺估算。換地點時保留當地鐘面時間。</p><button class="primary" type="submit">套用地點</button></div>
+  </form>
+</dialog>
+<dialog id="library"><h2>我的機位<button class="close" aria-label="關閉"><i data-lucide="x"></i></button></h2><div id="list"></div></dialog>
+<dialog id="naming"><form id="namingForm"><h2>儲存機位<button type="button" class="close" aria-label="關閉"><i data-lucide="x"></i></button></h2><label>機位名稱<input id="title" required maxlength="36"></label><p>將位置、時間、構圖與圖層儲存在這個瀏覽器。</p><div class="actions"><button class="primary" type="submit">儲存</button></div></form></dialog>
+<dialog id="help">
+  <h2>取景操作與資料說明<button class="close" aria-label="關閉"><i data-lucide="x"></i></button></h2>
+  <h3>構圖與對準</h3>
+  <p>白色四角內是 36 × 24 mm 全片幅的實際取景範圍。拖曳改變方向，滾輪、雙指或輸入 10–1200 mm 改變焦距。「對準」可查詢天體與地標的方位角、仰角，點選後鏡頭會轉向目標。方位角從真北順時針起算。</p>
+  <h3>日照與折射</h3>
+  <p>點選時間輸入 24 小時制時分秒，例如 18:10:25 或 181025。按 −1s、+1s 可逐秒微調，也可選取時間軸後按左右鍵。1× 以實際速度播放，60× 每秒前進一分鐘，360× 每秒前進六分鐘。</p>
+  <p>網頁開啟時用機位當地的現在時間。按「現在」可再次同步。虛線是當日太陽中心軌跡。日出日落按太陽上緣通過理想水平面估計。天體由 <a href="https://github.com/cosinekitty/astronomy" target="_blank">Astronomy Engine</a> 計算。到「地景設定」可調能見度，或用機位的氣壓、氣溫與濕度修正天體折射。</p>
+  <h3>全球 3D 地景</h3>
+  <p>點左上方地景按鈕可查看這個機位已載入的圖資。連網時取得附近建築輪廓、道路、水域、地表影像與 <a href="./terrain/attribution.html" target="_blank">Mapterhorn 和 Mapzen 高程</a>。建築外觀和光影為模擬，缺少樓高時按面積估算。開放圖資無法涵蓋每棟建築或每座橋。地標標籤只表示方位。</p>
+  <p>「地形遮擋」與「建築遮擋」檢查日月中心和模型的視線。預覽 PLATEAU 或 Google 實景圖磚時，只檢查高程地形。拍攝日期不會改變來源影像，樹木、臨時設施與天氣仍需現場確認。</p>
+  <h3>全球地圖與搜尋</h3>
+  <p>街道圖來自<a href="https://maps.nlsc.gov.tw/" target="_blank">國土測繪中心</a>及 <a href="https://openfreemap.org/" target="_blank">OpenFreeMap</a>。放大地圖後，台灣、日本、瑞士、美國和法國部分地區有官方影像，其他地區可看 2016 年衛星合成圖。影像拍攝日期與模擬時間無關。步道、建物、地形和定位可能有誤差，請依現場狀況確認。</p>
+  <p>地圖會向所選服務請求畫面範圍的圖磚。輸入時先比對內建地點。點「全球搜尋」或在沒有本機結果時按 Enter，才會把地名送到 <a href="https://photon.komoot.io/" target="_blank">Photon</a> 查詢。可嘗試當地語言或英文。座標搜尋和機位清單保留在本機。</p>
+  <p><a href="./geo/SOURCES.md" target="_blank">地景與水系來源</a>　<a href="./credits.txt" target="_blank">開放原始碼授權</a></p>
+  <p class="keys">方向鍵調整角度　 G 格線　 F 放大　 空白鍵播放</p>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/src/main.ts"></script>
+</body></html>

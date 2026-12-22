@@ -1,0 +1,41 @@
+{
+  "name": "lumascope",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "portable": "npm run build && node scripts/portable.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "vitest run",
+    "test:browser": "node scripts/smoke.mjs",
+    "test:map": "node scripts/map-smoke.mjs",
+    "test:international": "node scripts/international-smoke.mjs",
+    "test:realism": "node scripts/realism-smoke.mjs",
+    "test:plateau": "node scripts/plateau-smoke.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "@mapbox/vector-tile": "^2.0.4",
+    "astronomy-engine": "^2.1.19",
+    "egm96-universal": "^1.1.1",
+    "leaflet": "^1.9.4",
+    "lucide": "^1.91.0",
+    "luxon": "^3.7.2",
+    "pbf": "^4.0.2",
+    "three": "^0.187.0",
+    "tz-lookup": "^6.1.25"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/leaflet": "^1.9.23",
+    "@types/luxon": "^3.7.6",
+    "@types/three": "^0.187.0",
+    "@types/tz-lookup": "^6.1.2",
+    "cesium": "1.137.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

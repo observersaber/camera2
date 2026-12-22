@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { elevation, hasElevation, loadElevation, refineElevation } from './elevation'
+import { elevation, elevationGrid, elevationSnapshot, hasElevation, loadElevation, refineElevation } from './elevation'
 
 // Simulate only browser PNG decoding and transport. Exercise the actual Mercator
 // projection, seam interpolation, height decoding, coverage and request handling.
@@ -70,6 +70,41 @@ it('interpolates metres across the date line and across the red channel boundary
   expect(elevation(-180, 0)).toBe(256)
 })
 
+it('restores refined tiles and the matching base for a return visit without fetching',async()=>{
+  const requests=mockTiles(url=>url.endsWith('.webp')?[128,100,0,255]:[128,28,0,255])
+  await loadElevation(-32,10)
+  expect(elevationSnapshot()).toBeUndefined()
+  await refineElevation(10,-32,new AbortController().signal)
+  const restore=elevationSnapshot()!
+  await loadElevation(85,2)
+  expect(hasElevation(-32,10)).toBe(false)
+  const n=requests.mock.calls.length
+  restore()
+  expect(elevation(-32,10)).toBe(100)
+  expect(hasElevation(85,2)).toBe(false)
+  await loadElevation(-32,10)
+  expect(elevation(-32,10)).toBe(28)
+  expect(requests.mock.calls.length).toBe(n)
+})
+
+it('projects mesh rows and columns like point queries across seams, holes and feathered edges', async () => {
+  mockTiles(url => {
+    if (url.includes('/12/4095/2048')) return null
+    if (url.includes('/12/4095/')) return [128, 95, 128, 255]
+    if (url.includes('/12/')) return [128, 22, 64, 255]
+    return [127, 255, 128, 255]
+  })
+  await loadElevation(-180, 0)
+  const lon = [179.91,179.913,179.915,179.9999,-180,-179.9999,-179.83,0,NaN]
+  const lat = [0.6,0.087,0.085,0.0001,0,-0.04,-0.17,-0.19,-86,Infinity]
+  const grid = elevationGrid(lon, lat)
+  for (let i = 0; i < lon.length; i++) for (let j = 0; j < lat.length; j++) {
+    expect(grid(i,j)).toBe(elevation(lon[i],lat[j]))
+  }
+  expect(grid(1,1)).toBeGreaterThan(-0.5)
+  expect(grid(1,1)).toBeLessThan(95.5)
+})
+
 it('falls back to a coarser layer, preserves negative heights, and distinguishes missing data', async () => {
   mockTiles(url => url.includes('/12/') ? null : [127, 255, 128, 255])
   expect((await loadElevation(0, 0)).coverage).toBe('partial')
@@ -106,6 +141,7 @@ it('keeps elevation available at both Web Mercator latitude limits', async () =>
   for (const latitude of [85.0511287798066, -85.0511287798066]) {
     await loadElevation(0, latitude)
     expect(elevation(0, latitude)).toBe(10)
+    expect(elevationGrid([0],[latitude])(0,0)).toBe(10)
   }
 })
 
@@ -121,6 +157,8 @@ it('uses a 512px regional DEM first, then worldwide and bundled terrain with inc
   expect(elevation(138.74653, 35.52346)).toBe(21.5)
   expect(elevation(138.74653, 35.47)).toBe(17)
   expect(elevation(138.727, 35.3606)).toBe(far)
+  const sample = elevationGrid([138.74653,138.727],[35.52346,35.47,35.3606])
+  expect([sample(0,0),sample(0,1),sample(1,2)]).toEqual([21.5,17,far])
   expect(requests.mock.calls.filter(([url]) => url.endsWith('.webp'))).toHaveLength(13)
 })
 

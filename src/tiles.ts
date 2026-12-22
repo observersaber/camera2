@@ -1,5 +1,4 @@
 import type * as C from 'cesium'
-import {egm96ToEllipsoid} from 'egm96-universal'
 import {DEG,framing,type Shot} from './model'
 
 const base='https://cdn.jsdelivr.net/npm/cesium@1.137.0/Build/Cesium/'
@@ -10,6 +9,20 @@ const creditBox=document.getElementById('tileCredit')!
 const brand=document.getElementById('meshBrand')!
 type Mode='google'|'plateau'
 type Engine=typeof C
+type Geoid=typeof import('egm96-universal')
+// Only Cesium needs the 2.8 MB geoid grid. The standalone build keeps the same
+// chunk in a non-executable script tag, so it also skips decoding on startup.
+let geoid:Promise<Geoid>|undefined
+async function loadGeoid():Promise<Geoid>{
+  const embedded=document.getElementById('included-geoid')
+  if(!embedded)return import('egm96-universal')
+  const url=URL.createObjectURL(new Blob([embedded.textContent!],{type:'text/javascript'}))
+  try{
+    const module=await import(/* @vite-ignore */ url)
+    embedded.remove()
+    return module
+  }finally{URL.revokeObjectURL(url)}
+}
 let loading:Promise<Engine>|undefined
 const integrity='sha384-Yyt1KKESv5uAWbff9jgZsqmI6jgcdDUl6JOPkmlTNqZ88cyBJjKPx+G56tfySC4Q'
 // Chromium blocks module workers launched from blob:null on file: documents.
@@ -67,6 +80,7 @@ async function nearby(s:Shot,signal:AbortSignal){
 export class TileView {
   private viewer?:C.CesiumWidget
   private api?:Engine
+  private grid?:Geoid
   private operation?:AbortController
   private timer=0
   private last=''
@@ -99,9 +113,11 @@ export class TileView {
         ['https://tile.googleapis.com/v1/3dtiles/root.json?key='+encodeURIComponent(key)]
       if(job.signal.aborted)return
       if(!urls.length){fail('附近沒有 PLATEAU 城市資料');return}
-      const cesium=await engine()
+      geoid??=loadGeoid().catch(err=>{geoid=undefined;throw err})
+      const [cesium,grid]=await Promise.all([engine(),geoid])
       if(job.signal.aborted)return
       this.api=cesium
+      this.grid=grid
       mount.hidden=false
       const viewer=this.viewer=new cesium.CesiumWidget(mount,{
         globe:false,skyBox:false,skyAtmosphere:false,baseLayer:false,scene3DOnly:true,
@@ -140,8 +156,8 @@ export class TileView {
     }catch{fail('實景服務暫時無法連線')}
   }
   sync(s:Shot,eye:number,w:number,h:number,buildings:boolean){
-    const viewer=this.viewer,C=this.api
-    if(!viewer||!C)return
+    const viewer=this.viewer,C=this.api,grid=this.grid
+    if(!viewer||!C||!grid)return
     mount.hidden=!s.land||(!buildings&&!this.google)
     credits.hidden=mount.hidden||!this.drawn
     if(mount.hidden)return
@@ -155,7 +171,7 @@ export class TileView {
     frustum.fov=2*Math.atan(Math.max(w,h)*18/(s.mm*framing(w,h).width))
     frustum.near=.45;frustum.far=this.google?260000:22000
     camera.setView({
-      destination:C.Cartesian3.fromDegrees(s.lon,s.lat,egm96ToEllipsoid(s.lat,s.lon,eye)),
+      destination:C.Cartesian3.fromDegrees(s.lon,s.lat,grid.egm96ToEllipsoid(s.lat,s.lon,eye)),
       orientation:{heading:s.az*DEG,pitch:s.pitch*DEG,roll:0}
     })
     viewer.clock.currentTime=C.JulianDate.fromDate(new Date(s.at))

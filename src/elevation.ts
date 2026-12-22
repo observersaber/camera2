@@ -1,4 +1,4 @@
-import {source} from './assets'
+import {embeddedBytes,source} from './assets'
 /** Bounds of the bundled Mapzen Terrarium tiles. See public/terrain/attribution.html. */
 export const bundledRegions = [
   [ // Taipei Basin
@@ -71,9 +71,16 @@ async function readTile(layer: Layer, i: number, j: number, signal: AbortSignal)
   const local = bundledRegions.some(r => r.some(b => b.zoom === zoom && contains(b, tx, ty)))
   const url = tileSize === 512 ? `https://tiles.mapterhorn.com/${zoom}/${tx}/${ty}.webp`
     : local ? `./terrain/${zoom}-${tx}-${ty}.png` : `${terrainOrigin}/${zoom}/${tx}/${ty}.png`
-  const response = await fetch(source(url), { signal })
-  if (!response.ok) throw new Error(`Terrain HTTP ${response.status}`)
-  const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none' })
+  const src=source(url)
+  let blob:Blob
+  if(src.startsWith('data:image/png;base64,')){
+    blob=new Blob([embeddedBytes(src)],{type:'image/png'})
+  }else{
+    const response = await fetch(src, { signal })
+    if (!response.ok) throw new Error(`Terrain HTTP ${response.status}`)
+    blob=await response.blob()
+  }
+  const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none' })
   try {
     signal.throwIfAborted()
     if (bitmap.width !== tileSize || bitmap.height !== tileSize) throw new Error('Unexpected terrain tile size')
@@ -212,7 +219,39 @@ export async function refineElevation(lat: number, lon: number, signal: AbortSig
   return 'Mapterhorn'
 }
 
-// This path runs per terrain vertex. Sample across tile seams without allocating objects.
+// Capture immutable, already decoded mosaics by reference. Restoring also resets
+// the base-region key so later nearby moves cannot pick up another site's DEM.
+export function elevationSnapshot(){
+  if(!base||pending||layers===base.layers)return
+  const saved=base,detail=layers,key=cachedRegion
+  return ()=>{
+    pending?.abort();refining?.abort()
+    pending=refining=undefined
+    base=saved;layers=detail;cachedRegion=key
+  }
+}
+
+function pixelX(layer: Layer, u: number) {
+  const n = 1 << layer.zoom, dx = u * n - layer.x
+  return (dx - Math.round(dx / n) * n) * (layer.tileSize ?? size) - 0.5
+}
+
+function pixelY(layer: Layer, v: number) {
+  const n = 1 << layer.zoom, side = layer.tileSize ?? size
+  // At the Mercator latitude limit there is no pixel beyond the poleward edge.
+  return Math.max(0, Math.min(n * side - 1, v * n * side - 0.5)) - layer.y * side
+}
+
+function interpolate(d: Float32Array, stride: number, height: number, px: number, py: number) {
+  const x = Math.floor(px)
+  const y = Math.min(height - 2, Math.floor(py))
+  const i = y * stride + x
+  const a = d[i] + (d[i + 1] - d[i]) * (px - x)
+  const b = d[i + stride] + (d[i + stride + 1] - d[i + stride]) * (px - x)
+  return a + (b - a) * (py - y)
+}
+
+// Point queries used for landmarks and sight lines.
 function sample(lon: number, lat: number, candidates = layers) {
   if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lat) > maxLatitude) return NaN
   const u = lon / 360 + 0.5
@@ -220,22 +259,11 @@ function sample(lon: number, lat: number, candidates = layers) {
   let borderSample = NaN
   let weight = 0
   for (const layer of candidates) {
-    const size = layer.tileSize ?? 256
-    const n = 1 << layer.zoom
-    const dx = u * n - layer.x
-    const px = (dx - Math.round(dx / n) * n) * size - 0.5
-    // At the Mercator latitude limit there is no pixel beyond the poleward edge.
-    const py = Math.max(0, Math.min(n * size - 1, v * n * size - 0.5)) - layer.y * size
-    const stride = layer.width * size
-    const height = layer.height * size
+    const side = layer.tileSize ?? size
+    const px = pixelX(layer, u), py = pixelY(layer, v)
+    const stride = layer.width * side, height = layer.height * side
     if (px < 0 || py < 0 || px >= stride - 1 || py > height - 1) continue
-    const x = Math.floor(px)
-    const y = Math.min(height - 2, Math.floor(py))
-    const i = y * stride + x
-    const d = layer.data
-    const a = d[i] + (d[i + 1] - d[i]) * (px - x)
-    const b = d[i + stride] + (d[i + stride + 1] - d[i + stride]) * (px - x)
-    const h = a + (b - a) * (py - y)
+    const h = interpolate(layer.data, stride, height, px, py)
     if (!Number.isFinite(h)) continue
     if (Number.isFinite(borderSample)) return h + weight * (borderSample - h)
     // Feather the outer edge of each resolution into the next to avoid abrupt steps.
@@ -245,6 +273,34 @@ function sample(lon: number, lat: number, candidates = layers) {
     weight = edge / 12
   }
   return borderSample
+}
+
+/** For a terrain mesh, project each column and row just once. Returned indices
+ * address the supplied longitude and latitude arrays, respectively. */
+export function elevationGrid(longitudes: number[], latitudes: number[]) {
+  const snapshot = layers
+  const rows = latitudes.map(lat => Math.abs(lat) <= maxLatitude ? mercatorY(lat) : NaN)
+  const grids = snapshot.map(layer => {
+    const side = layer.tileSize ?? size
+    return {
+      data: layer.data, stride: layer.width * side, height: layer.height * side,
+      xs: longitudes.map(lon => pixelX(layer, lon / 360 + 0.5)),
+      ys: rows.map(v => pixelY(layer, v)),
+    }
+  })
+  return (i: number, j: number) => {
+    for (let l = 0; l < grids.length; l++) {
+      const { data, stride, height, xs, ys } = grids[l]
+      const px = xs[i], py = ys[j]
+      if (!(px >= 0 && py >= 0 && px < stride - 1 && py <= height - 1)) continue
+      // Keep the cross-resolution blend in the point sampler.
+      if (px < 12 || py < 12 || px > stride - 13 || py > height - 13)
+        return sample(longitudes[i], latitudes[j], snapshot) || 0
+      const h = interpolate(data, stride, height, px, py)
+      if (Number.isFinite(h)) return h
+    }
+    return 0
+  }
 }
 
 /** Metres above mean sea level, including negative values. Missing data defaults to zero. */

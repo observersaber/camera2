@@ -11,7 +11,7 @@ float rand(vec2 p) {
 }
 float n(vec2 p) {
   vec2 f=fract(p);
-  return texture2D(grain,(floor(p)+f*f*(3.-2.*f)+.5)/256.).r;
+  return textureLod(grain,(floor(p)+f*f*(3.-2.*f)+.5)/256.,0.).r;
 }
 float fbm(vec2 p) {
   float t=0.,amp=.50;
@@ -77,16 +77,18 @@ void main(){
   col=mix(col,high,smoothstep(.08,.47+noon*.38,h));
   col*=1.-.215*smoothstep(.3,1.,h);
   // Thin, high cloud sheets. Two scales give the horizon more, finer streaks.
-  vec2 uv=ray.xz/(h+.067);
-  float a=fbm(uv*1.68+3.3);
-  float b=fbm(uv*vec2(2.8,1.65)+a*.75);
-  float wisps=smoothstep(.39,.73,.4*a+.6*b);
-  float lower=fbm(uv*7.1+vec2(.6,8.)+a*3.);
-  float clouds=(wisps*.62+.52*smoothstep(.48,.76,lower)*(1.-smoothstep(.015,.24,h)))*smoothstep(.0,.032,h);
-  vec3 cloudColor=mix(vec3(.021,.031,.067),vec3(.855,.77,.875),smoothstep(-12.,6.,altitude));
-  cloudColor=mix(cloudColor, mix(vec3(1.,.75,.555),vec3(.51,.385,.51),smoothstep(.47,.82,b)),warm);
-  cloudColor=mix(cloudColor,vec3(.93,.955,1.),noon);
-  col=mix(col,cloudColor,clouds);
+  if(h>0.){
+    vec2 uv=ray.xz/(h+.067);
+    float a=fbm(uv*1.68+3.3);
+    float b=fbm(uv*vec2(2.8,1.65)+a*.75);
+    float wisps=smoothstep(.39,.73,.4*a+.6*b);
+    float lower=h<.24?fbm(uv*7.1+vec2(.6,8.)+a*3.):0.;
+    float clouds=(wisps*.62+.52*smoothstep(.48,.76,lower)*(1.-smoothstep(.015,.24,h)))*smoothstep(.0,.032,h);
+    vec3 cloudColor=mix(vec3(.021,.031,.067),vec3(.855,.77,.875),smoothstep(-12.,6.,altitude));
+    cloudColor=mix(cloudColor, mix(vec3(1.,.75,.555),vec3(.51,.385,.51),smoothstep(.47,.82,b)),warm);
+    cloudColor=mix(cloudColor,vec3(.93,.955,1.),noon);
+    col=mix(col,cloudColor,clouds);
+  }
   float intensity=smoothstep(-.105,.044,sun.y);
   col+=vec3(.37,.17,.045)*exp(-r*4.95)*intensity*(1.-.68*noon);
   col+=vec3(.36,.185,.085)*exp(-r*19.)*intensity;
@@ -104,11 +106,13 @@ void main(){
   vec2 m=vec2(dot(ray,X),dot(ray,Y))/moonR;
   m.y/=m.y>0.?lunarLimb.x:lunarLimb.y;
   if(rm<moonR*2.) rm=length(m)*moonR;
-  float bright=dot(vec3(m,sqrt(max(0.,1.-dot(m,m)))),lunarLight);
-  float phase=smoothstep(-.035,.035,bright);
-  vec3 mooncolor=mix(col*.85,vec3(1.,.957,.855)*(.8+.24*sqrt(max(.0,bright)))*(.84+.21*fbm(8.*m)),phase);
   float ma=clamp(fwidth(rm),.000001,moonR);
-  col=mix(col,mooncolor,(1.-smoothstep(moonR-ma*.5,moonR+ma*.5,rm))*showBodies*(1.-lit*.36));
+  if(showBodies>.5&&rm<moonR+ma*.5){
+    float bright=dot(vec3(m,sqrt(max(0.,1.-dot(m,m)))),lunarLight);
+    float phase=smoothstep(-.035,.035,bright);
+    vec3 mooncolor=mix(col*.85,vec3(1.,.957,.855)*(.8+.24*sqrt(max(.0,bright)))*(.84+.21*fbm(8.*m)),phase);
+    col=mix(col,mooncolor,(1.-smoothstep(moonR-ma*.5,moonR+ma*.5,rm))*(1.-lit*.36));
+  }
   col+=vec3(.3,.42,.68)*exp(-rm*36.)*(.12+.1*lunarLight.z)*(1.-lit)*showBodies;
   gl_FragColor=vec4(dither(col),1.);
 }`
@@ -190,7 +194,7 @@ void main(){
   color+=vec3(.15,.081,.072)*dusk()*l*(.32+ridges);
   color=mix(color,vec3(.43,.4,.39)*lit+vec3(1.,.596,.19)*(1.-lit),road*.73);
   color*=sunlight(pos);
-  float wave=fbm(vec2(dot(ray.xz,vec2(61.,-35.)),ray.y*970.)+trees*.73);
+  float wave=water>0.?fbm(vec2(dot(ray.xz,vec2(61.,-35.)),ray.y*970.)+trees*.73):0.;
   float glint=pow(max(0.,dot(normalize(ray.xz),normalize(sun.xz))),390.);
   float grazing=exp(-abs(ray.y)*5.);
   vec3 river=mix(vec3(.02,.04,.078),mix(vec3(.065,.21,.282),vec3(.537,.68,.75),grazing),lit);

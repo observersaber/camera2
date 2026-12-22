@@ -7,6 +7,8 @@ import {landVert,skyVert,skyFrag,earthFrag,cityFrag,towerVert,towerFrag} from '.
 import type {Region} from './regions'
 import type {Drape} from './drape'
 import {towerGeometry} from './towers'
+import {buildingBlocker} from './occlusion'
+import {partition} from './visibility'
 
 function direction({az,alt}:SkyObject){
   const a=az*DEG,e=alt*DEG
@@ -27,7 +29,11 @@ export class Landscape{
   private shadowSun=new T.Vector3()
   private previousBuildings=false
   private previousLand=false
-  private ray=new T.Raycaster()
+  private blocked=buildingBlocker()
+  private terrainView?:ReturnType<typeof partition>
+  private cityView?:ReturnType<typeof partition>
+  private clip=new T.Frustum()
+  private clipMatrix=new T.Matrix4()
   private occlusion=new Map<string,{at:number;hit:boolean}>()
   stars:T.Points
   uniforms={
@@ -43,7 +49,7 @@ export class Landscape{
   }
   material=(vertexShader:string,fragmentShader:string,sky=false)=>new T.ShaderMaterial({
     vertexShader,fragmentShader,side:T.DoubleSide, uniforms:this.uniforms,
-    depthWrite:!sky,depthTest:!sky
+    depthWrite:!sky,depthTest:true
   })
   terrainMat=this.material(landVert,earthFrag)
   cityMat=this.material(landVert,cityFrag)
@@ -57,7 +63,8 @@ export class Landscape{
     this.uniforms.grain.value=noise
     const sky=this.sky=new T.Mesh(new T.PlaneGeometry(2,2),this.material(skyVert,skyFrag,true))
     sky.frustumCulled=false
-    sky.renderOrder=-100
+    // At depth one the sky only shades pixels left uncovered by opaque geometry.
+    sky.renderOrder=100
     this.world.add(sky)
     const geo=new T.BufferGeometry()
     geo.setAttribute('position',new T.BufferAttribute(new Float32Array(128*3),3))
@@ -92,10 +99,15 @@ export class Landscape{
     const {surface,earth}=ground(s,eye,geo,true,region)
     this.uniforms.surface.value=surface
     this.uniforms.eye.value=eye
-    this.earth=new T.Mesh(earth,this.terrainMat)
+    this.terrainView=partition(earth)
+    this.earth=new T.Mesh(earth,[this.terrainMat])
+    this.earth.renderOrder=1
     this.world.add(this.earth)
+    this.cityView=undefined
     if(isTaipei(s.lat,s.lon)||region?.buildings.length){
-      this.city=new T.Mesh(skyline(s,eye,geo,region),this.cityMat)
+      const city=skyline(s,eye,geo,region)
+      this.cityView=partition(city)
+      this.city=new T.Mesh(city,[this.cityMat])
       this.world.add(this.city)
     }
     const structure=towerGeometry(s,eye)
@@ -103,6 +115,13 @@ export class Landscape{
       this.tower=new T.Mesh(structure,this.towerMat)
       this.world.add(this.tower)
     }
+    this.blocked=buildingBlocker(this.city?.geometry,this.tower?.geometry)
+  }
+  invalidateShadows(){this.shadowSun.set(0,0,0)}
+  private selectView(camera:T.Camera){
+    this.clip.setFromProjectionMatrix(this.clipMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+    this.terrainView?.(this.clip)
+    this.cityView?.(this.clip)
   }
   // The observer and every building are in the same east-up-south frame.
   clearOcclusion(){this.occlusion.clear()}
@@ -110,8 +129,7 @@ export class Landscape{
     if(!this.previousBuildings)return false
     const prev=this.occlusion.get(body.id)
     if(prev?.at===at)return prev.hit
-    this.ray.set(this.camera.position,direction(body))
-    const hit=[this.city,this.tower].some(mesh=>mesh&&this.ray.intersectObject(mesh,false).length>0)
+    const hit=this.blocked(direction(body))
     this.occlusion.set(body.id,{at,hit})
     return hit
   }
@@ -132,6 +150,7 @@ export class Landscape{
       m.shadeMatrix.value.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse)
       this.sky.visible=this.stars.visible=false
       this.world.overrideMaterial=this.depthMaterial
+      this.selectView(cam)
       this.renderer.setRenderTarget(this.depthTarget)
       this.renderer.render(this.world,cam)
       this.renderer.setRenderTarget(null)
@@ -177,6 +196,7 @@ export class Landscape{
     }
     g.setDrawRange(0,j)
     g.attributes.position.needsUpdate=g.attributes.size.needsUpdate=true
+    if(s.land)this.selectView(cam)
     render.render(this.world,cam)
   }
 }

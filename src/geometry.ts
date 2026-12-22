@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {local, R, type Geo, type Shot, type Point} from './model'
-import {elevation} from './elevation'
+import {elevation, elevationGrid} from './elevation'
 import {landmarks} from './landmarks'
 import type {Region,RegionBuilding} from './regions'
 import {towers} from './towers'
@@ -10,6 +10,40 @@ export function random(seed=13413){
 }
 export function isTaipei(lat:number,lon:number){return Math.abs(lat-25.07)<.28&&Math.abs(lon-121.52)<.32}
 const span=48000
+
+// The X/Z grid is axis-aligned, though cell sizes vary. Simplify the two
+// cross products per cell and accumulate their area-weighted normals in the
+// same order as THREE.PlaneGeometry's indexed triangles.
+function terrainFaces(pos:Float32Array,stride:number){
+  const segments=stride-1
+  const indices=new Uint32Array(segments*segments*6)
+  const normals=new Float32Array(pos.length)
+  function add(k:number,x:number,y:number,z:number){
+    normals[3*k]+=x;normals[3*k+1]+=y;normals[3*k+2]+=z
+  }
+  let n=0
+  for(let j=0;j<segments;j++){
+    const row=stride*j
+    const dz=pos[(row+stride)*3+2]-pos[row*3+2]
+    for(let i=0;i<segments;i++){
+      const a=row+i,b=a+stride,c=b+1,d=a+1
+      indices[n++]=a;indices[n++]=b;indices[n++]=d
+      indices[n++]=b;indices[n++]=c;indices[n++]=d
+      const dx=pos[3*d]-pos[3*a]
+      const ha=pos[3*a+1],hb=pos[3*b+1],hc=pos[3*c+1],hd=pos[3*d+1]
+      const y=dx*dz,x1=(ha-hd)*dz,z1=(ha-hb)*dx,x2=(hb-hc)*dz,z2=(hd-hc)*dx
+      add(a,x1,y,z1);add(b,x1,y,z1);add(d,x1,y,z1)
+      add(b,x2,y,z2);add(c,x2,y,z2);add(d,x2,y,z2)
+    }
+  }
+  for(let i=0;i<normals.length;i+=3){
+    const x=normals[i],y=normals[i+1],z=normals[i+2]
+    const inv=1/Math.sqrt(x*x+y*y+z*z)
+    normals[i]=x*inv;normals[i+1]=y*inv;normals[i+2]=z*inv
+  }
+  return {indices,normals}
+}
+
 export function ground(s:Shot, eye:number, geo:Geo, detailed:boolean,region?:Region){
   const p=local(s.lat,s.lon)
   const canvas=document.createElement('canvas')
@@ -87,33 +121,40 @@ export function ground(s:Shot, eye:number, geo:Geo, detailed:boolean,region?:Reg
     }
   }
   const segments=region?536:420, stride=segments+1
-  const earth=new T.PlaneGeometry(1,1,segments,segments)
-  const sea=new T.BufferAttribute(new Float32Array(stride*stride),1)
-  earth.setAttribute('tile',sea)
-  const pos=earth.getAttribute('position'),uv=earth.getAttribute('uv')
+  // Build only the final buffers. A PlaneGeometry would allocate a full flat
+  // grid in JS arrays and copy it into attributes that we immediately overwrite.
+  const pos=new Float32Array(stride*stride*3)
+  const uv=new Float32Array(stride*stride*2)
+  const sea=new Float32Array(stride*stride)
   // Dense within a kilometre of the photographer, then logarithmically coarser.
   const steps=Array.from({length:stride},(_,i)=>{
     const t=i-segments/2
     return Math.sign(t)*(region?164*Math.expm1(Math.abs(t)*.0239):520*Math.expm1(Math.abs(t)*.025))
   })
-  const lons=steps.map(p.lon),lats=steps.map(p.lat)
+  const at=elevationGrid(steps.map(p.lon),steps.map(p.lat))
   for(let j=0;j<stride;j++){
     const z=steps[j]
     for(let i=0;i<stride;i++) {
       const x=steps[i], k=j*stride+i
-      let h=detailed?elevation(lons[i],lats[j]):0
+      let h=detailed?at(i,j):0
       if(lakePixels&&Math.abs(x)<span/2&&Math.abs(z)<span/2){
         const u=Math.floor((x+span/2)*scale),v=Math.floor((z+span/2)*scale)
         const level=levels.get(lakePixels[(v*canvas.width+u)*4+2])
         if(level)h=level
       }
-      sea.setX(k,detailed && h<=0?1:0)
+      sea[k]=detailed && h<=0?1:0
       h=Math.max(0,h)
-      pos.setXYZ(k,x,h-eye-(x*x+z*z)/(2*R),z)
-      uv.setXY(k,.5+x/span,.5+z/span)
+      pos[3*k]=x;pos[3*k+1]=h-eye-(x*x+z*z)/(2*R);pos[3*k+2]=z
+      uv[2*k]=.5+x/span;uv[2*k+1]=.5+z/span
     }
   }
-  earth.computeVertexNormals()
+  const {indices,normals}=terrainFaces(pos,stride)
+  const earth=new T.BufferGeometry()
+  earth.setIndex(new T.BufferAttribute(indices,1))
+  earth.setAttribute('position',new T.BufferAttribute(pos,3))
+  earth.setAttribute('uv',new T.BufferAttribute(uv,2))
+  earth.setAttribute('tile',new T.BufferAttribute(sea,1))
+  earth.setAttribute('normal',new T.BufferAttribute(normals,3))
   return {surface,earth}
 }
 

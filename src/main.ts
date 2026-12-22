@@ -3,7 +3,7 @@ import {inlineLinks} from './assets'
 import {DateTime} from 'luxon'
 import {createElement,createIcons,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Boxes,Search,Crosshair,CircleHelp,Bookmark,BookmarkPlus,Scan,ChevronDown,Grid3x3,Download,Maximize,Minimize,ScanLine,Move,Mouse,RotateCcw,Play,Pause,ChevronLeft,ChevronRight,CalendarDays,Sunrise,Sunset,MapPin,Expand,Mountain,Camera,RectangleHorizontal,Compass,MoveVertical,Layers,Orbit,Sun,MapPinned,MountainSnow,Waves,X,LocateFixed,Trash2,Building2,Star,Moon} from 'lucide'
 import {loadGeo,places,initialShot,clamp,wrap,DEG,zoneOf,fov,focalSlide,focalValue,framing,type Shot,type Geo} from './model'
-import {loadElevation,elevation,hasElevation,refineElevation} from './elevation'
+import {loadElevation,elevation,hasElevation,refineElevation,elevationSnapshot} from './elevation'
 import {getSky,type SkyObject} from './astro'
 import {getDay,type Day} from './day'
 import {clockFormat,eventSecond,readTime,second} from './clock'
@@ -31,6 +31,10 @@ const lenses=document.querySelectorAll<HTMLButtonElement>('.lenses button')
 const layers=byId('loading')
 const shot=initialShot(),tiles=new TileView()
 let region:Region|undefined,drape:Drape|undefined,refined=false,job=new AbortController()
+// Only keep the current and preceding complete open-data sites in this tab.
+// Cesium sessions, API keys, and GPU resources are never part of these entries.
+const sites=new Map<string,{region:Region;drape:Drape;restore:()=>void;expires:number}>()
+const siteKey=()=>[shot.lat,shot.lon].join()
 let progress='',meshNote='',creditsKey='',working=false,meshDeferred=false
 function detailStatus(){
   const {count=0,estimated=0}=scene.city?.geometry.userData??{}
@@ -64,6 +68,7 @@ function credits(){
 let zone=zoneOf(shot.lat,shot.lon),eye=180
 let scene:Landscape, geo:Geo={buildings:[],water:[],roads:[],detail:[]},sky:SkyObject[]=[],day:Day
 let dayKey='',skyKey='',mapKey='',timeKey='',frame=0,highRes=0,playing=0,notice=0,sequence=0
+let drawKey='',weatherKey=''
 let ready=false,quick=false,partial=false
 const localTime=(at=shot.at)=>DateTime.fromMillis(at,{zone})
 function notify(text:string){
@@ -76,9 +81,10 @@ function render(){
   const s=shot, w=viewport.clientWidth,h=viewport.clientHeight
   if(!w||!h)return
   const t=localTime(),date=t.toFormat('yyyy-MM-dd')
-  const dk=[date,zone,s.lat,s.lon,eye,s.refract].join()
+  const dk=[date,zone,s.lat,s.lon,eye,s.refract,s.refract?weatherKey:''].join()
   if(dayKey!==dk){
     dayKey=dk
+    scene.clearOcclusion()
     day=getDay(t.toJSDate(),zone,s.lat,s.lon,eye,s.refract)
     input('scrub').max=String((day.end-day.start)/second-1)
     for(const id of ['rise','set'] as const){
@@ -95,7 +101,14 @@ function render(){
   }
   tiles.sync(s,eye,w,h,settings.buildings)
   const google=tiles.visible&&tiles.google
-  scene.draw(google?{...s,land:false}:s,sky,w,h,quick,settings.buildings&&!tiles.visible,settings.aerial,settings.visibility)
+  // HUD-only changes can use the preserved WebGL canvas. A rebuild invalidates
+  // this key even when a new elevation mosaic yields the same camera altitude.
+  const buildings=settings.buildings&&!tiles.visible
+  const view=[sk,w,h,devicePixelRatio,quick,s.az,s.pitch,s.mm,s.objects,s.land,google,buildings,settings.aerial,settings.visibility].join()
+  if(view!==drawKey){
+    scene.draw(google?{...s,land:false}:s,sky,w,h,quick,buildings,settings.aerial,settings.visibility)
+    drawKey=view
+  }
   credits()
   overlay(canvas('hud'),s,eye,sky,day,region?.landmarks??[],obj=>scene.buildingBlocks(obj,s.at))
   const tk=[sk,w,h].join()
@@ -135,7 +148,7 @@ function update(live=false){
 function redrawGeo(){
   eye=shot.height??Math.max(0,elevation(shot.lon,shot.lat))+1.6
   scene.rebuild(shot,eye,geo,region)
-  map.refresh();mapKey=dayKey=skyKey=timeKey=''
+  map.refresh();mapKey=drawKey=''
 }
 function updateMesh(){
   const mode=settings.mode
@@ -177,12 +190,19 @@ async function improve(signal:AbortSignal){
   progress=region?'已載入附近地景。建築數量為開放圖資模型統計。':'未取得當地建築，保留可用地景。'
   try{
     redrawGeo()
+    if(!partial&&refined&&drape&&region&&region.loaded===region.total){
+      const restore=elevationSnapshot()
+      if(restore){
+        sites.set(siteKey(),{region,drape,restore,expires:performance.now()+600000})
+        if(sites.size>2)sites.delete(sites.keys().next().value!)
+      }
+    }
   }catch{
     region=undefined;redrawGeo();progress='附近模型無法顯示，已回到基礎地景。'
   }
   detailStatus();update()
 }
-async function load(geoPromise?:Promise<Geo>){
+async function load(geoPromise?:Promise<Geo>,refresh=false){
   const index=++sequence
   job.abort();job=new AbortController()
   // A Google root creates a billed session. Keep it when moving the camera.
@@ -193,15 +213,30 @@ async function load(geoPromise?:Promise<Geo>){
   ready=false;stop();menu.hidden=true;layers.hidden=false
   label('loading','正在載入地景…')
   try {
-    const [status,data]=await Promise.all([loadElevation(shot.lon,shot.lat),geoPromise||Promise.resolve(geo)])
-    if(index!==sequence)return
-    geo=data
-    partial=status.coverage!=='full'||!hasElevation(shot.lon,shot.lat)
+    const key=siteKey(),online=navigator.onLine&&settings.mode!=='basic'
+    const saved=sites.get(key)
+    const site=online&&!refresh&&saved&&saved.expires>performance.now()?saved:undefined
+    sites.delete(key)
+    let missing=false
+    if(site){
+      sites.set(key,site)
+      site.restore()
+      region=site.region;drape=site.drape;refined=true;partial=false
+      scene.setDrape(drape)
+      progress='沿用最近載入的開放圖資。可按「重新載入圖資」更新。'
+    }else{
+      const [status,data]=await Promise.all([loadElevation(shot.lon,shot.lat,{signal:job.signal}),geoPromise??geo])
+      if(index!==sequence)return
+      geo=data
+      missing=status.coverage==='none'
+      partial=status.coverage!=='full'||!hasElevation(shot.lon,shot.lat)
+    }
     redrawGeo()
     ready=true;render();layers.hidden=true
-    if(navigator.onLine&&settings.mode!=='basic')void improve(job.signal)
+    if(site)updateMesh()
+    else if(navigator.onLine&&settings.mode!=='basic')void improve(job.signal)
     else{progress=navigator.onLine?'使用基礎地景。':'離線中，使用內建地景。';detailStatus()}
-    if(partial)notify(status.coverage==='none'?'地形無法載入，暫以海平面顯示。':'部分地形缺失，未涵蓋區域以海平面代替。')
+    if(partial)notify(missing?'地形無法載入，暫以海平面顯示。':'部分地形缺失，未涵蓋區域以海平面代替。')
     else if(eye<=Math.max(0,elevation(shot.lon,shot.lat)))notify('相機位於模型地表下方，請提高海拔或留空自動估算。')
   }catch(e){
     if(index!==sequence)return
@@ -214,7 +249,7 @@ function setTime(at:number,live=false){
 }
 function stop(){
   if(!playing)return
-  clearInterval(playing);playing=0
+  cancelAnimationFrame(playing);playing=0
   byId('play').replaceChildren(createElement(Play));byId('play').classList.remove('playing')
   byId('play').setAttribute('aria-label','播放時間');byId('play').title='播放時間'
 }
@@ -224,11 +259,14 @@ function play(){
   byId('play').replaceChildren(createElement(Pause));byId('play').classList.add('playing')
   byId('play').setAttribute('aria-label','暫停');byId('play').title='暫停'
   const startAt=shot.at, started=performance.now(), speed=Number(input('speed').value)
-  // Use elapsed time instead of counting callbacks, especially on slower GPUs.
-  playing=window.setInterval(()=>{
+  // Follow the display clock and skip unchanged whole seconds. Elapsed time
+  // keeps the requested rate even when a frame takes longer than expected.
+  function tick(){
+    playing=requestAnimationFrame(tick)
     const at=startAt+Math.floor((performance.now()-started)*speed/second)*second
     if(at!==shot.at)setTime(at,speed>1)
-  },125)
+  }
+  playing=requestAnimationFrame(tick)
 }
 click('play',play)
 byId('speed').onchange=()=>{if(playing){stop();play()}}
@@ -283,13 +321,12 @@ for(const id of toggles)input(id).onchange=()=>{
   update()
 }
 detailControls((reload,keepTerrain)=>{
-  dayKey=skyKey=timeKey=''
-  scene.clearOcclusion()
+  weatherKey=settings.weather?JSON.stringify(settings.weather):''
   if(!reload){if(meshDeferred)updateMesh();else update();return}
   tiles.close();meshNote=''
   // Switching 3D providers at a fixed location retains the DEM and aerial mosaic.
   if(keepTerrain&&ready&&navigator.onLine&&(working||region))updateMesh()
-  else void load()
+  else void load(undefined,true)
 })
 click('grid',()=>{shot.grid=!shot.grid;update()})
 click('reset',()=>{
@@ -403,15 +440,25 @@ click('center',()=>{if(!ready)return; menu.hidden=!menu.hidden;if(!menu.hidden)f
 document.addEventListener('pointerdown',e=>{if(!(e.target as HTMLElement).closest('#targets,#center'))menu.hidden=true})
 
 let picker:ReturnType<typeof createPicker>|undefined
+function applyLocation(candidate:Shot){
+  const sameSite=ready&&shot.lat===candidate.lat&&shot.lon===candidate.lon&&shot.height===candidate.height
+  zone=zoneOf(candidate.lat,candidate.lon)
+  Object.assign(shot,candidate)
+  if(!sameSite){void load();return}
+  // Bookmarks often vary in time, lens or direction alone. Retain the DEM,
+  // meshes, current tile session and any ongoing refinements for this site.
+  stop();menu.hidden=true
+  if(meshDeferred)updateMesh()
+  update()
+}
 function openPlace(){
   if(!ready)return
   stop()
   picker??=createPicker(geo,(candidate,online)=>{
-    map.showWorld=online
+    if(map.showWorld!==online){map.showWorld=online;map.refresh();mapKey=''}
     const newZone=zoneOf(candidate.lat,candidate.lon)
     candidate.at=localTime().setZone(newZone,{keepLocalTime:true}).toMillis()
-    zone=newZone;Object.assign(shot,candidate)
-    void load()
+    applyLocation(candidate)
   })
   picker(shot)
 }
@@ -448,7 +495,7 @@ function showSaved(){
     row.className='saved-item'
     span.textContent=DateTime.fromMillis(s.at,{zone:zoneOf(s.lat,s.lon)}).toFormat('yyyy/MM/dd '+clockFormat)+'　'+s.mm+' mm　'+s.az.toFixed(1)+'°'
     btn.append(title,span)
-    btn.onclick=()=>{Object.assign(shot,s);zone=zoneOf(s.lat,s.lon);dialog('library').close();void load()}
+    btn.onclick=()=>{dialog('library').close();applyLocation(s)}
     remove.append(createElement(Trash2));remove.title='刪除機位';remove.setAttribute('aria-label','刪除機位')
     remove.onclick=()=>{if(confirm('刪除「'+title+'」？')){items.splice(i,1);store(items);showSaved()}}
     row.append(btn,remove);list.append(row)
@@ -460,5 +507,10 @@ if(!canvas('scene').getContext('webgl2',{antialias:true,preserveDrawingBuffer:tr
   label('loading','此瀏覽器無法使用 WebGL 2，請啟用硬體加速或更換瀏覽器。')
 }else{
   scene=new Landscape(canvas('scene'))
+  canvas('scene').addEventListener('webglcontextrestored',()=>{
+    drawKey=''
+    scene.invalidateShadows()
+    update()
+  })
   void load(loadGeo())
 }

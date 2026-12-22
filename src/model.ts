@@ -1,6 +1,5 @@
 import { DateTime } from 'luxon'
 import tzlookup from 'tz-lookup'
-import {source} from './assets'
 import {second} from './clock'
 
 export const R = 6371008.8, DEG = Math.PI / 180
@@ -66,7 +65,13 @@ export type DetailFeature = {
 export interface Geo {water:GeoFeature<Point[][]>[];roads:GeoFeature<Point[]>[];buildings:GeoFeature<Point[][]>[];detail:DetailFeature[]}
 export async function loadGeo():Promise<Geo>{
   const get=async(name:string)=>{
-    const res=await fetch(source('./geo/'+name+'.geojson'))
+    const embedded=globalThis.document?.getElementById?.('geo-'+name)
+    if(embedded){
+      const data=JSON.parse(embedded.textContent!)
+      embedded.remove()
+      return data.features
+    }
+    const res=await fetch('./geo/'+name+'.geojson')
     if(!res.ok) throw new Error('無法取得地理資料')
     return (await res.json()).features
   }

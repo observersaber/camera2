@@ -178,8 +178,10 @@ export function overlay(canvas:HTMLCanvasElement,s:Shot,eye:number,sky:SkyObject
   c.restore()
   compass(c,s,w)
 }
-export function timeline(canvas:HTMLCanvasElement,day:Day,at:number,zone:string){
-  const w=canvas.clientWidth,h=canvas.clientHeight,c=cssCanvas(canvas)
+// Colour stops and local hour labels change with the civil day and layout,
+// not for every step of the playhead.
+const strips=new WeakMap<Day,{bg:HTMLCanvasElement;key:string}>()
+function drawStrip(c:C,day:Day,zone:string,w:number,h:number){
   const x=(t:number)=>9+(w-18)*(t-day.start)/(day.end-day.start)
   const g=c.createLinearGradient(9,0,w-9,0)
   for(const {at,alt} of day.path){
@@ -204,7 +206,18 @@ export function timeline(canvas:HTMLCanvasElement,day:Day,at:number,zone:string)
     c.textAlign=t===day.start?'left':t===day.end?'right':'center'
     c.fillText(t===day.end?'24:00':time.toFormat('HH:mm'),x(t),h-7)
   }
-  const xp=x(at)
+}
+export function timeline(canvas:HTMLCanvasElement,day:Day,at:number,zone:string){
+  const w=canvas.clientWidth,h=canvas.clientHeight,c=cssCanvas(canvas)
+  const key=[w,h,canvas.width,canvas.height,zone,document.fonts.status].join()
+  let strip=strips.get(day)
+  if(!strip||strip.key!==key){
+    const bg=document.createElement('canvas')
+    drawStrip(cssCanvas(bg,w,h),day,zone,w,h)
+    strips.set(day,strip={bg,key})
+  }
+  c.drawImage(strip.bg,0,0,w,h)
+  const xp=9+(w-18)*(at-day.start)/(day.end-day.start)
   c.fillStyle=amber
   c.shadowColor='#090d17';c.shadowBlur=3
   rect(c,xp-1,3,2,31,1)

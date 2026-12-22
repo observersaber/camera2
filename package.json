@@ -13,7 +13,9 @@
     "test:map": "node scripts/map-smoke.mjs",
     "test:international": "node scripts/international-smoke.mjs",
     "test:realism": "node scripts/realism-smoke.mjs",
-    "test:plateau": "node scripts/plateau-smoke.mjs"
+    "test:plateau": "node scripts/plateau-smoke.mjs",
+    "perf": "node scripts/perf.mjs",
+    "perf:rays": "node scripts/perf-rays.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

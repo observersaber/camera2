@@ -139,6 +139,7 @@
 | `npm run test:realism` | 測試地景切換、離線啟動、氣象修正及金鑰欄位驗證 |
 | `npm run perf` | 在 Chrome 量測單檔版的時間軸、拖曳、格線、書籤及播放。參閱[效能實測與重跑方法](./docs/performance.md) |
 | `npm run perf:rays` | 比對建築遮擋索引與原始 Three.js 射線判斷的耗時和結果 |
+| `npm run perf:drag` | 在 Chrome 連續拖曳 50、200 mm 鏡頭，量測更新間隔、地景重畫次數，以及移動和靜止的畫面差異 |
 | `npm run test:plateau` | 需連網。單檔版實際載入東京 PLATEAU、匯出 PNG 並模擬 Google 拒絕金鑰。加上 `-- --dev` 可測試埠號 5173 的開發版 |
 | `node scripts/smoke.mjs --offline` | 在模擬斷網的 Chrome 開啟單檔並測試主要操作 |
 

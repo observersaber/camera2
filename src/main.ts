@@ -10,7 +10,7 @@ import {clockFormat,eventSecond,readTime,second} from './clock'
 import {Landscape} from './scene'
 import {AreaMap} from './map'
 import {createPicker} from './picker'
-import {overlay,targets,timeline} from './hud'
+import {invalidateHudTerrain,overlay,targets,timeline} from './hud'
 import {loadRegion,type Region} from './regions'
 import {loadDrape,type Drape} from './drape'
 import {settings,modeNames,detailControls,showCredit,imageryCredit} from './details'
@@ -68,9 +68,10 @@ function credits(){
 let zone=zoneOf(shot.lat,shot.lon),eye=180
 let scene:Landscape, geo:Geo={buildings:[],water:[],roads:[],detail:[]},sky:SkyObject[]=[],day:Day
 let dayKey='',skyKey='',mapKey='',timeKey='',frame=0,highRes=0,playing=0,notice=0,sequence=0
-let drawKey='',weatherKey=''
-let ready=false,quick=false,partial=false
+let drawKey='',weatherKey='',panelKey=''
+let ready=false,quick=false,partial=false,turning=false
 const localTime=(at=shot.at)=>DateTime.fromMillis(at,{zone})
+let lastClock=localTime(),localDate=lastClock.toFormat('yyyy-MM-dd')
 function notify(text:string){
   label('toast',text);byId('toast').hidden=false
   clearTimeout(notice);notice=window.setTimeout(()=>byId('toast').hidden=true,3500)
@@ -80,7 +81,10 @@ function render(){
   if(!ready)return
   const s=shot, w=viewport.clientWidth,h=viewport.clientHeight
   if(!w||!h)return
-  const t=localTime(),date=t.toFormat('yyyy-MM-dd')
+  if(lastClock.toMillis()!==s.at||lastClock.zoneName!==zone){
+    lastClock=localTime();localDate=lastClock.toFormat('yyyy-MM-dd')
+  }
+  const t=lastClock,date=localDate
   const dk=[date,zone,s.lat,s.lon,eye,s.refract,s.refract?weatherKey:''].join()
   if(dayKey!==dk){
     dayKey=dk
@@ -99,14 +103,16 @@ function render(){
     sky=getSky(t.toJSDate(),s.lat,s.lon,eye,s.refract)
     if(!menu.hidden)fillTargets()
   }
-  tiles.sync(s,eye,w,h,settings.buildings)
+  tiles.sync(s,eye,w,h,settings.buildings,turning)
   const google=tiles.visible&&tiles.google
   // HUD-only changes can use the preserved WebGL canvas. A rebuild invalidates
   // this key even when a new elevation mosaic yields the same camera altitude.
   const buildings=settings.buildings&&!tiles.visible
-  const view=[sk,w,h,devicePixelRatio,quick,s.az,s.pitch,s.mm,s.objects,s.land,google,buildings,settings.aerial,settings.visibility].join()
+  const pan=turning&&quick&&!playing&&pointers.size===1
+  const content=[sk,w,h,devicePixelRatio,s.mm,s.objects,s.land,google,buildings,settings.aerial,settings.visibility].join()
+  const view=[content,quick,pan,s.az,s.pitch].join()
   if(view!==drawKey){
-    scene.draw(google?{...s,land:false}:s,sky,w,h,quick,buildings,settings.aerial,settings.visibility)
+    scene.draw(google?{...s,land:false}:s,sky,w,h,quick,buildings,settings.aerial,settings.visibility,pan?content:undefined)
     drawKey=view
   }
   credits()
@@ -125,10 +131,13 @@ function render(){
   }
   const k=[s.lat,s.lon,s.az,s.mm,w,h,canvas('map').clientWidth].join()
   if(k!==mapKey){mapKey=k;map.paint(s,geo)}
-  for(const id of toggles)input(id).checked=s[id]
-  byId('grid').setAttribute('aria-pressed',String(s.grid))
   for(const id of ['az','pitch','mm'] as const)if(document.activeElement!==input(id))write(id,+s[id].toFixed(1))
   write('zoom',Math.round(focalSlide(s.mm)))
+  const panel=[s.lat,s.lon,s.height,eye,partial,s.mm,s.objects,s.paths,s.marks,s.land,s.grid,s.refract,s.name].join()
+  if(panel===panelKey)return
+  panelKey=panel
+  for(const id of toggles)input(id).checked=s[id]
+  byId('grid').setAttribute('aria-pressed',String(s.grid))
   input('zoom').style.setProperty('--percent',focalSlide(s.mm)/10+'%')
   lenses.forEach(l=>l.classList.toggle('active',Number(l.textContent)===s.mm))
   label('focal-hud',s.mm+' mm')
@@ -138,14 +147,16 @@ function render(){
   label('elevation',Math.round(eye)+' m'+(s.height===null&&partial?' *':''))
   byId('elevation').title=s.height!==null?'手動相機海拔':partial?'地形不完整，海拔僅供參考':'地表高度加 1.6 m'
 }
-function update(live=false){
+function update(live=false,drag=false){
   if(live){
+    turning=drag
     quick=true;clearTimeout(highRes)
-    highRes=window.setTimeout(()=>{quick=false;update()},165)
+    highRes=window.setTimeout(()=>{turning=quick=false;update()},165)
   }
   if(!frame)frame=requestAnimationFrame(render)
 }
 function redrawGeo(){
+  invalidateHudTerrain()
   eye=shot.height??Math.max(0,elevation(shot.lon,shot.lat))+1.6
   scene.rebuild(shot,eye,geo,region)
   map.refresh();mapKey=drawKey=''
@@ -299,9 +310,9 @@ input('date').onchange=()=>{
   if(t.isValid&&t.year>=1800&&t.year<=2200)setTime(t.toMillis())
   else {timeKey='';update()}
 }
-function setPose(az:number,pitch:number,mm=shot.mm,live=false){
+function setPose(az:number,pitch:number,mm=shot.mm,live=false,drag=false){
   shot.az=wrap(az);shot.pitch=clamp(pitch,-90,90);shot.mm=clamp(Math.round(mm),10,1200)
-  update(live)
+  update(live,drag)
 }
 function zoom(mm:number,live=false){setPose(shot.az,shot.pitch,mm,live)}
 input('zoom').oninput=()=>zoom(focalValue(input('zoom').valueAsNumber),true)
@@ -389,9 +400,15 @@ viewport.onpointermove=e=>{
   pointers.set(e.pointerId,[e.clientX,e.clientY])
   if(pointers.size===2){zoom(baseMM*distance()/Math.max(pinch,1),true);return}
   const factor=36/framing(viewport.clientWidth,viewport.clientHeight).width/shot.mm/DEG
-  setPose(shot.az-(e.clientX-prev[0])*factor/Math.max(.18,Math.cos(shot.pitch*DEG)),shot.pitch+(e.clientY-prev[1])*factor,shot.mm,true)
+  setPose(shot.az-(e.clientX-prev[0])*factor/Math.max(.18,Math.cos(shot.pitch*DEG)),shot.pitch+(e.clientY-prev[1])*factor,shot.mm,true,true)
 }
-viewport.onlostpointercapture=e=>{pointers.delete(e.pointerId);if(!pointers.size)viewport.classList.remove('grabbing')}
+viewport.onlostpointercapture=e=>{
+  pointers.delete(e.pointerId)
+  if(!pointers.size){
+    viewport.classList.remove('grabbing')
+    if(turning){clearTimeout(highRes);turning=quick=false;update()}
+  }
+}
 viewport.addEventListener('wheel',e=>{
   if(menu.contains(e.target as Node))return
   e.preventDefault()

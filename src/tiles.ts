@@ -83,7 +83,7 @@ export class TileView {
   private grid?:Geoid
   private operation?:AbortController
   private timer=0
-  private last=''
+  private last?:{lon:number;lat:number;eye:number;az:number;pitch:number;mm:number;w:number;h:number;at:number;position:C.Cartesian3}
   private drawn=false
   private mode?:Mode
   private tileSets:C.Cesium3DTileset[]=[]
@@ -95,7 +95,7 @@ export class TileView {
     clearTimeout(this.timer)
     this.operation?.abort();this.operation=undefined
     this.viewer?.destroy();this.viewer=undefined
-    this.drawn=false;this.last='';this.mode=undefined;this.tileSets=[]
+    this.drawn=false;this.last=undefined;this.mode=undefined;this.tileSets=[]
     mount.hidden=credits.hidden=true
     mount.replaceChildren();creditBox.replaceChildren()
   }
@@ -155,26 +155,34 @@ export class TileView {
       if(!this.tileSets.length)fail(mode==='google'?'無法取得 Google 影像，請檢查金鑰和網域設定':'PLATEAU 圖磚無法載入')
     }catch{fail('實景服務暫時無法連線')}
   }
-  sync(s:Shot,eye:number,w:number,h:number,buildings:boolean){
+  sync(s:Shot,eye:number,w:number,h:number,buildings:boolean,turning:boolean){
     const viewer=this.viewer,C=this.api,grid=this.grid
     if(!viewer||!C||!grid)return
-    mount.hidden=!s.land||(!buildings&&!this.google)
-    credits.hidden=mount.hidden||!this.drawn
+    const hidden=!s.land||(!buildings&&!this.google)
+    if(mount.hidden!==hidden)mount.hidden=hidden
+    if(credits.hidden!==(hidden||!this.drawn))credits.hidden=hidden||!this.drawn
+    const rate=turning&&!hidden?60:30
+    if(viewer.targetFrameRate!==rate)viewer.targetFrameRate=rate
     if(mount.hidden)return
-    const key=[s.lon,s.lat,s.az,s.pitch,s.mm,s.at,eye,w,h].join()
-    if(this.last===key)return
-    this.last=key
-    viewer.resize()
+    const prev=this.last,{lon,lat,az,pitch,mm,at}=s
+    const resized=!prev||prev.w!==w||prev.h!==h
+    const moved=!prev||prev.lon!==lon||prev.lat!==lat||prev.eye!==eye
+    const rotated=!prev||prev.az!==az||prev.pitch!==pitch
+    if(!moved&&!rotated&&!resized&&prev.mm===mm&&prev.at===at)return
+    const position=moved?C.Cartesian3.fromDegrees(lon,lat,grid.egm96ToEllipsoid(lat,lon,eye)):prev.position
     const {camera}=viewer
-    const frustum=camera.frustum as C.PerspectiveFrustum
-    frustum.aspectRatio=w/h
-    frustum.fov=2*Math.atan(Math.max(w,h)*18/(s.mm*framing(w,h).width))
-    frustum.near=.45;frustum.far=this.google?260000:22000
-    camera.setView({
-      destination:C.Cartesian3.fromDegrees(s.lon,s.lat,grid.egm96ToEllipsoid(s.lat,s.lon,eye)),
-      orientation:{heading:s.az*DEG,pitch:s.pitch*DEG,roll:0}
+    if(resized||prev.mm!==mm){
+      if(resized)viewer.resize()
+      const frustum=camera.frustum as C.PerspectiveFrustum
+      frustum.aspectRatio=w/h
+      frustum.fov=2*Math.atan(Math.max(w,h)*18/(mm*framing(w,h).width))
+      frustum.near=.45;frustum.far=this.google?260000:22000
+    }
+    if(moved||rotated)camera.setView({
+      destination:position,orientation:{heading:az*DEG,pitch:pitch*DEG,roll:0}
     })
-    viewer.clock.currentTime=C.JulianDate.fromDate(new Date(s.at))
+    if(prev?.at!==at)viewer.clock.currentTime=C.JulianDate.fromDate(new Date(at))
+    this.last={lon,lat,eye,az,pitch,w,h,mm,at,position}
     viewer.scene.requestRender()
   }
 }

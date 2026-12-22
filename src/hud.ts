@@ -41,22 +41,56 @@ function compass(c:C,s:Shot,w:number){
   c.beginPath();c.moveTo(mid-4,y+23);c.lineTo(mid+4,y+23);c.lineTo(mid,y+29);c.fill()
   c.restore()
 }
-export function targets(s:Shot,eye:number,nearby:Landmark[]=[]){
-  const known=[...towers,...landmarks]
+// Headings and occlusion depend on the site and terrain, not camera rotation.
+// Refresh even at a fixed manual eye altitude when a better DEM arrives.
+const known=[...towers,...landmarks]
+const empty:Landmark[]=[]
+type Target=Landmark&ReturnType<typeof sight>
+let site:{lat:number;lon:number;eye:number;nearby:Landmark[];points:Target[]}|undefined
+let ridges=new WeakMap<SkyObject,boolean>()
+export function invalidateHudTerrain(){
+  site=undefined
+  ridges=new WeakMap()
+}
+export function targets(s:Shot,eye:number,nearby:Landmark[]=empty){
+  if(!nearby.length)nearby=empty
+  if(site&&site.lat===s.lat&&site.lon===s.lon&&site.eye===eye&&site.nearby===nearby)return site.points
   const extra=nearby.filter(l=>!known.some(o=>o.name===l.name||Math.hypot(o.lon-l.lon,o.lat-l.lat)<.0009))
     .map(l=>({...l,elevation:l.elevation||elevation(l.lon,l.lat)}))
-  return [...known,...extra].map(l=>({...l,...sight(s.lat,s.lon,eye,l.lat,l.lon,l.elevation+l.height)}))
+  const points=[...known,...extra].map(l=>({...l,...sight(s.lat,s.lon,eye,l.lat,l.lon,l.elevation+l.height)}))
     .filter(l=>l.d<100000&&l.d>50)
+  site={lat:s.lat,lon:s.lon,eye,nearby,points}
+  return points
 }
 function behindRidge(s:Shot,eye:number,obj:SkyObject) {
   if(!s.land)return false
+  const cached=ridges.get(obj)
+  if(cached!==undefined)return cached
   const p=local(s.lat,s.lon), east=Math.sin(obj.az*DEG), south=-Math.cos(obj.az*DEG)
   const slope=Math.tan(obj.alt*DEG)
+  let hit=false
   for(let d=15;d<96000;d+=Math.max(15,d*.015)){
     const terrain=Math.max(0,elevation(p.lon(d*east),p.lat(d*south)))
-    if(terrain-d*d/(2*R)>eye+d*slope)return true
+    if(terrain-d*d/(2*R)>eye+d*slope){hit=true;break}
   }
-  return false
+  ridges.set(obj,hit)
+  return hit
+}
+
+// Day and SkyObject are replaced when the location, time or atmospheric
+// conditions change. Keep the exact event samples and only reproject on pan.
+let track:{day:Day;events:Day['path'];sun:SkyObject;points:Day['path']}|undefined
+function solarPath(s:Shot,eye:number,day:Day,sun:SkyObject){
+  if(track?.day===day&&track.sun===sun)return track.points
+  const events=track?.day===day?track.events:[]
+  if(track?.day!==day){
+    for(const at of [day.rise,day.set]){
+      if(at!==null)events.push({at,...getSun(new Date(at),s.lat,s.lon,eye,s.refract)})
+    }
+  }
+  const points=[...day.path,{at:s.at,az:sun.az,alt:sun.alt},...events].sort((a,b)=>a.at-b.at)
+  track={day,events,sun,points}
+  return points
 }
 export function overlay(canvas:HTMLCanvasElement,s:Shot,eye:number,sky:SkyObject[],day:Day,nearby:Landmark[],blockedByBuilding:(b:SkyObject)=>boolean){
   const w=canvas.clientWidth,h=canvas.clientHeight,c=cssCanvas(canvas)
@@ -98,22 +132,40 @@ export function overlay(canvas:HTMLCanvasElement,s:Shot,eye:number,sky:SkyObject
     }
     c.shadowColor='#ab521d99';c.shadowBlur=2
     c.lineWidth=1.55;c.setLineDash([6,5]);c.strokeStyle='#ffd47a'
-    c.beginPath()
-    let prev=false
+    // At long focal lengths, a path near 90° from the camera can produce
+    // hundreds of thousands of offscreen dashes. Keep the phase of each
+    // visible run and leave a generous margin for shadows and line joins.
+    let prev=false,started=false,lastX=0,lastY=0,length=0
+    const side=(x:number,y:number)=>(x<left-16?1:x>right+16?2:0)|(y<top-16?4:y>bottom+16?8:0)
+    let lastSide=0
     const dots=[]
-    const samples=[...day.path,{at:s.at,...sky[0]}]
-    for(const at of [day.rise,day.set]){
-      if(at!==null)samples.push({at,...getSun(new Date(at),s.lat,s.lon,eye,s.refract)})
-    }
-    for(const sample of samples.sort((a,b)=>a.at-b.at)){
+    for(const sample of solarPath(s,eye,day,sky[0])){
+      if(sample.alt<horizon-.4){prev=false;continue}
       const {x,y,depth}=screen(sample)
-      if(depth<.05||sample.alt<horizon-.4){prev=false;continue}
-      if(prev)c.lineTo(x,y)
-      else c.moveTo(x,y)
+      if(depth<.05){prev=false;continue}
+      const outside=side(x,y)
+      if(prev){
+        if(!(lastSide&outside)){
+          if(!started){
+            c.lineDashOffset=length%11
+            c.beginPath();c.moveTo(lastX,lastY)
+            started=true
+          }
+          c.lineTo(x,y)
+        }else if(started){
+          c.stroke();started=false
+        }
+        length+=Math.hypot(x-lastX,y-lastY)
+      }else{
+        if(started){c.stroke();started=false}
+        length=0
+      }
+      lastX=x;lastY=y;lastSide=outside
       prev=true
-      if((sample.at-day.start)%1800000===0)dots.push({x,y})
+      if(!outside&&(sample.at-day.start)%1800000===0)dots.push({x,y})
     }
-    c.stroke();c.setLineDash([])
+    if(started)c.stroke()
+    c.setLineDash([])
     for(const {x,y} of dots){c.fillStyle='#ffe3a0';circle(c,x,y,3)}
     c.restore()
   }

@@ -9,6 +9,7 @@ import type {Drape} from './drape'
 import {towerGeometry} from './towers'
 import {buildingBlocker} from './occlusion'
 import {partition} from './visibility'
+import {PanBuffer} from './pan'
 
 function direction({az,alt}:SkyObject){
   const a=az*DEG,e=alt*DEG
@@ -29,6 +30,7 @@ export class Landscape{
   private shadowSun=new T.Vector3()
   private previousBuildings=false
   private previousLand=false
+  private pan:PanBuffer
   private blocked=buildingBlocker()
   private terrainView?:ReturnType<typeof partition>
   private cityView?:ReturnType<typeof partition>
@@ -55,6 +57,7 @@ export class Landscape{
   cityMat=this.material(landVert,cityFrag)
   towerMat=this.material(towerVert,towerFrag)
   constructor(canvas:HTMLCanvasElement){
+    this.pan=new PanBuffer(canvas)
     this.renderer=new T.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'})
     const rng=random(2714),noise=new T.DataTexture(Uint8Array.from({length:65536},()=>rng()*256),256,256,T.RedFormat)
     noise.wrapS=noise.wrapT=T.RepeatWrapping
@@ -79,6 +82,7 @@ export class Landscape{
     this.world.add(this.stars)
   }
   setDrape(drape?:Drape){
+    this.pan.reset()
     const m=this.uniforms
     m.aerial.value?.dispose()
     m.aerial.value=null
@@ -90,6 +94,7 @@ export class Landscape{
     m.footprint.value.set(...drape.rect)
   }
   rebuild(s:Shot,eye:number,geo:Geo,region?:Region){
+    this.pan.reset()
     for(const mesh of [this.earth,this.city,this.tower]){
       if(mesh){this.world.remove(mesh);mesh.geometry.dispose()}
     }
@@ -117,7 +122,7 @@ export class Landscape{
     }
     this.blocked=buildingBlocker(this.city?.geometry,this.tower?.geometry)
   }
-  invalidateShadows(){this.shadowSun.set(0,0,0)}
+  invalidateShadows(){this.shadowSun.set(0,0,0);this.pan.reset()}
   private selectView(camera:T.Camera){
     this.clip.setFromProjectionMatrix(this.clipMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
     this.terrainView?.(this.clip)
@@ -160,17 +165,25 @@ export class Landscape{
     }
     m.shadeActive.value=1
   }
-  draw(s:Shot,sky:SkyObject[],w:number,h:number,quick:boolean,buildings:boolean,aerial:boolean,visibility:number){
-    const ratio=quick?.76:Math.min(devicePixelRatio,1.75)
+  draw(s:Shot,sky:SkyObject[],w:number,h:number,quick:boolean,buildings:boolean,aerial:boolean,visibility:number,panKey?:string){
     const render=this.renderer, canvas=render.domElement
-    if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio))render.setSize(Math.round(w*ratio), Math.round(h*ratio),false)
     const px=framing(w,h).width*s.mm/36
     const cam=this.camera
+    cam.rotation.set(s.pitch*DEG,-s.az*DEG,0,'YXZ')
+    cam.updateMatrixWorld()
+    let ratio=quick?.76:Math.min(devicePixelRatio,1.75)
+    if(panKey){
+      const draw=this.pan.prepare(cam,panKey,w,h,px,devicePixelRatio,render.capabilities.maxTextureSize)
+      if(!draw)return
+      w=draw.width;h=draw.height;ratio=draw.ratio
+    }else{
+      this.pan.reset()
+    }
+    const width=Math.round(w*ratio),height=Math.round(h*ratio)
+    if(canvas.width!==width||canvas.height!==height)render.setSize(width,height,false)
     cam.fov=2*Math.atan(h/(2*px))/DEG
     cam.aspect=w/h
-    cam.rotation.set(s.pitch*DEG,-s.az*DEG,0,'YXZ')
     cam.updateProjectionMatrix()
-    cam.updateMatrixWorld()
     const [sun,moon]=sky
     const m=this.uniforms
     m.sun.value=direction(sun);m.moon.value=direction(moon)
